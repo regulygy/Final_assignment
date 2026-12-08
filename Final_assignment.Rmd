@@ -1,0 +1,260 @@
+---
+title: "Final assignment: Sustainable Energy for All"
+author: "Reguly Gyula"
+editor_options: 
+  chunk_output_type: console
+---
+
+# Summary
+Officially:
+"This is a dataset offers a window into how nations are balancing growth with green initiatives"
+
+
+# Lets Get started with setup
+
+
+```{r setup, include=FALSE}
+library(tidyverse)
+library(readxl)
+library(lme4)
+library(skimr)
+library(ggplot2)
+library(performance)
+library(see)
+
+```
+# Read the data:
+
+```{r}
+# From the tidytuesday github
+
+data <- readr::read_csv('https://raw.githubusercontent.com/rfordatascience/tidytuesday/main/data/2026/2026-05-26/energy_cleaned.csv')
+```
+
+# research question: 
+This statistical analysis tries to find the main predictors of how much renewable energy countries use in 2010. 
+
+# Creating the varible for new reni
+
+# Explore the variables 
+## variables chosen for analysis from github info
+country_code : Three-letter country code defined by the International Organization for Standardization (ISO)
+yr : year of data
+renewable_energy_installed_capacity_gigawatts :	Renewable energy installed capacity in Gigawatts.
+renewable_energy_consumption_tfec_pct : Percentage of energy that was Renewable consumed by end-users (households, industry, agriculture), excluding energy used by the energy sector itself.
+perc_renewable_of_total_electricity_output : Renewable energy percentage of total electricity output.
+total_final_consumption_terajoules : Terajoules of Total final energy consumed.
+total_installed_generation_capacity_gigawatts : Total installed generation capacity in Gigawatts
+
+
+## quick glimpse
+
+```{r}
+skim(data)
+```
+
+## First an exploration of renewables per country
+```{r}
+gain <- data |>
+  group_by(country_name) |>
+  summarise(
+    perc_renew = mean(perc_renewable_of_total_electricity_output, na.rm = TRUE),
+    .groups =  "drop"
+  ) |>
+  ggplot(
+    aes(x= country_name, y = new_renew)) +
+    geom_col() +
+    theme_light()
+
+gain
+```
+
+## Now a look at the connection between  % new renewables and total installed capacity
+```{r}
+total <- data |>
+  group_by(country_name)|>
+  summarise(
+    across(
+      c(perc_renewable_of_total_electricity_output, total_electricity_output_gigawatt_hours),
+    \(x) mean(x, na.rm = TRUE)
+    ),
+  .groups= "drop"
+  )
+#simple pointplot
+ggplot(data=total, aes( x=total_electricity_output_gigawatt_hours, y=perc_renewable_of_total_electricity_output ))+
+geom_point()+
+theme_light()
+
+sum(complete.cases(total))
+
+#logarithmic scales for the pointplot as some are outliers to a high degree
+ggplot(data=total, aes( x=total_electricity_output_gigawatt_hours, y=perc_renewable_of_total_electricity_output ))+
+geom_point()+
+scale_x_log10(labels = scales::comma_format()) +
+scale_y_log10(labels = scales::comma_format()) +
+theme_light()
+
+```
+
+
+```{r}
+perc <- data |>
+  group_by(country_name)|>
+  summarise(
+    across(
+      c(perc_renewable_of_total_electricity_output, total_final_consumption_terajoules),
+    \(x) mean(x, na.rm = TRUE)
+    ),
+  .groups= "drop"
+  )
+#simple pointplot
+ggplot(data=perc, aes( x=total_final_consumption_terajoules, y=perc_renewable_of_total_electricity_output ))+
+geom_point()+
+theme_light()
+
+
+```
+
+
+## A look at percentage of total electricity output
+```{r}
+ggplot(data=data, aes( x=yr, y=perc_renewable_of_total_electricity_output, group = country_name))+
+geom_line(alpha = 0.25)+
+theme_light()
+```
+this graph show that there are anomalous countries, and that the year 2010 seems to have problems.
+This is visible in the fact that a lot of countries percentage drops to 0 in 2010.
+So filtering out 2010 would be beneficial.
+
+
+## A look at other variables that could explain new renewables: 
+### renewable_energy_consumption_tfec_pct as a preidctor
+```{r}
+data |>
+  ggplot( aes( x=renewable_energy_consumption_tfec_pct, y=perc_renewable_of_total_electricity_output))+
+  geom_point()+
+  theme_light()
+
+  data |>
+  slice_max(perc_renewable_of_total_electricity_output, n = 50) |>
+  select(country_name, yr, perc_renewable_of_total_electricity_output) |>
+  print(n = 50)
+```
+
+# Data transformation
+
+## creating yearly values for 2000 and 2010
+```{r}
+df <- data |>
+  filter(yr %in% c(2000,2010))|>
+  select(country_name,
+  yr,
+  perc_renewable_of_total_electricity_output,
+  total_electricity_output_gigawatt_hours,
+  total_final_energy_consumption_tfec, 
+  renewable_energy_consumption_tfec_pct
+  )|>
+  pivot_wider(
+    names_from = yr,
+    values_from = c(
+      perc_renewable_of_total_electricity_output,
+      total_electricity_output_gigawatt_hours,
+      total_final_energy_consumption_tfec, 
+      renewable_energy_consumption_tfec_pct)
+  )|>
+  tidyr::drop_na(
+    perc_renewable_of_total_electricity_output_2010,
+    total_electricity_output_gigawatt_hours_2000,
+    total_final_energy_consumption_tfec_2000,
+    renewable_energy_consumption_tfec_pct_2000
+  )
+
+```
+
+```{r}
+skim(df)
+
+```
+
+# Data cleaning
+
+filter out 2010 '0' values as these seem to be anomalous in many cases (see above)
+
+```{r}
+df <- df |>
+  filter(perc_renewable_of_total_electricity_output_2010 != 0)
+
+```
+
+# predictors and models
+## The model is a linear regression model with "perc_renewable_of_total_electricity_output_2010" as the outcome variable in the year 2010. I want to see if there are predictors from 2000 that could help
+## predictors: (and rationales after =)
+1. total_electricity_output_gigawatt_hours_2000 - the total output of a country 2000 = countries with bigger outputs invest more into new energy sources
+2. total_final_energy_consumption_tfec_2000 - the total consumption of the country 2000 = the countries that have high consumption might invest more into renewables
+3. renewable_energy_consumption_tfec_pct_2000 - the % of renewable energy in the total consumption in 2000 = countries that consume more renewable energy produce more
+
+
+###creating the model
+```{r}
+model <- lm(data = df, perc_renewable_of_total_electricity_output_2010 ~ total_electricity_output_gigawatt_hours_2000 + total_final_energy_consumption_tfec_2000 + renewable_energy_consumption_tfec_pct_2000)
+
+summary(model)
+```
+checking for statisticcal outliers
+I choose the outlier range of mean cook's distance times 3.
+```{r}
+cooksd <- model |>
+  broom::augment(data=df) |>
+  mutate(outlier = .cooksd > mean(.cooksd)*3)
+
+cooksd |>
+  filter(outlier) |>
+  select(country_name, .cooksd)
+
+out_id <- cooksd |>
+  filter(outlier)|>
+  pull(country_name)
+
+
+df_out <- df |>
+  filter(!country_name %in% out_id)
+  
+
+```
+
+```{r}
+model_out <- lm(data = df_out, perc_renewable_of_total_electricity_output_2010 ~ total_electricity_output_gigawatt_hours_2000 + total_final_energy_consumption_tfec_2000 + renewable_energy_consumption_tfec_pct_2000)
+
+summary(model_out)
+nrow(df)-nrow(df_out)
+nrow(df_out)
+
+```
+the F statistic is 30.34 instead of 29.32 which is a small improvement, but with only 2 outliers and 137 datapoints.
+
+### check model preconditions
+```{r}
+check_model(model_out)
+```
+I observe HIGH VIF for total_final_energy_consumption_tfec_2000 and renewable_energy_consumption_tfec_pct_2000
+so I drop the total_final_energy_consumption_tfec_2000 variable first
+```{r}
+model_2 <- lm(data = df_out, perc_renewable_of_total_electricity_output_2010 ~ total_electricity_output_gigawatt_hours_2000 + renewable_energy_consumption_tfec_pct_2000)
+
+summary(model_2)
+
+```
+```{r}
+check_model(model_2)
+```
+This solved the VIF issue. and aside from some slight irregularities for the homogeneity it satisfies all prerequisites.
+
+So finally we have a model for predicting 2010 % of renewal energy with data from 2000
+The predictors are the total electricity output in Gwh and the renewable energy consumption of a given county in % of total consumption.
+Only the latter is significant. It has a parameter size of 0.65.  
+The Intercept has a parameter of 15.03.
+The total electricity output in Gwh showed negligable insignificant effect, with a parameter of less then 0.001.
+Finally our model is sifnificant, with an F statistic of 41.2 where p< 0.05. The adjusted R squarerd is 0.37
+
+So we can say that a country's ratio of renewable energy use could be forshadowed by its previous renewable energy consumption.
+
